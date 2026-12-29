@@ -4,6 +4,7 @@ import { useMemo, useState, type FormEvent } from "react";
 import Image from "next/image";
 import {
   Building2,
+  Check,
   CheckCircle2,
   ChevronDown,
   Home,
@@ -12,7 +13,11 @@ import {
   Plus,
 } from "lucide-react";
 import algeriaWilayas from "@/data/algeria-wilayas.json";
-import { BAG_VARIANTS, PRODUCT_NAME } from "@/data/products";
+import {
+  BAG_VARIANTS,
+  PRODUCT_DESCRIPTION,
+  PRODUCT_NAME,
+} from "@/data/products";
 import { formatPrice, siteConfig } from "@/lib/site";
 import { cn } from "@/lib/utils";
 
@@ -142,9 +147,9 @@ export function ProductOrderSection() {
       id="order"
       className="mx-auto max-w-6xl px-4 py-8 sm:px-8 sm:py-16 lg:py-20 scroll-mt-14"
     >
-      <div className="grid grid-cols-1 gap-6 sm:gap-8 lg:grid-cols-12 lg:gap-12 items-start">
+      <div className="grid grid-cols-1 gap-6 sm:gap-8 lg:grid-cols-12 lg:gap-x-12 lg:gap-y-8 items-start">
         {/* Galerie produit : photo principale + 4 vignettes couleur */}
-        <div className="lg:col-span-7">
+        <div className="lg:col-span-7 lg:col-start-1">
           <div className="relative aspect-[4/3] w-full overflow-hidden rounded-md bg-surface shadow-sm">
             <Image
               key={selected.id}
@@ -211,7 +216,7 @@ export function ProductOrderSection() {
         </div>
 
         {/* Formulaire de commande directe (mobile-first, 16px inputs) */}
-        <div className="lg:col-span-5 lg:sticky lg:top-20">
+        <div className="lg:col-span-5 lg:col-start-8 lg:row-start-1 lg:row-span-2 lg:sticky lg:top-20">
           {confirmation ? (
             <div className="rounded-md border border-border bg-surface/50 p-6 sm:p-8 text-center">
               <CheckCircle2 className="mx-auto h-11 w-11 text-accent stroke-[1.5]" />
@@ -562,6 +567,33 @@ export function ProductOrderSection() {
               </p>
             </form>
           )}
+        </div>
+
+        {/* Description produit : sous le formulaire sur mobile, sous la galerie sur desktop */}
+        <div className="lg:col-span-7 lg:col-start-1 lg:row-start-2 border-t border-border pt-7 sm:pt-8">
+          <p className="text-[11px] font-medium uppercase tracking-[0.22em] text-accent">
+            À propos du modèle
+          </p>
+          <h3 className="mt-2 font-serif text-2xl sm:text-3xl font-normal leading-snug text-foreground">
+            {PRODUCT_DESCRIPTION.heading}
+          </h3>
+          <p className="mt-3 text-sm sm:text-[15px] leading-relaxed text-muted">
+            {PRODUCT_DESCRIPTION.body}
+          </p>
+
+          <ul className="mt-5 grid grid-cols-1 gap-3 sm:grid-cols-2">
+            {PRODUCT_DESCRIPTION.highlights.map((item) => (
+              <li
+                key={item}
+                className="flex items-start gap-2.5 text-sm text-foreground/90"
+              >
+                <span className="mt-0.5 inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-surface text-accent">
+                  <Check className="h-3 w-3 stroke-[2.2]" aria-hidden="true" />
+                </span>
+                <span className="leading-snug">{item}</span>
+              </li>
+            ))}
+          </ul>
         </div>
       </div>
     </section>

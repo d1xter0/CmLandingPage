@@ -11,6 +11,17 @@ export const HERO_IMAGE = groupImg;
 export const BRAND_LOGO = logoImg;
 export const PRODUCT_NAME = "Le Sac Foulard";
 
+export const PRODUCT_DESCRIPTION = {
+  heading: "Élégance structurée, pensée pour le quotidien",
+  body: "Alliant allure intemporelle et finitions soignées, Le Sac Foulard se distingue par sa silhouette rigide qui garde toujours sa forme, sa chaîne habillée d'un foulard en soie tressée et ses détails dorés. Spacieux sans être encombrant, il accueille facilement téléphone, portefeuille, lunettes et essentiels — à la main comme en bandoulière.",
+  highlights: [
+    "Foulard en soie assorti et tressé sur chaîne dorée",
+    "Porté main ou épaule grâce à sa bandoulière amovible",
+    "Finitions soignées avec détails métalliques dorés et pieds de protection",
+    "Livraison rapide dans les 58 wilayas · Paiement à la livraison",
+  ],
+} as const;
+
 export const BAG_VARIANTS: BagVariant[] = [
   {
     id: "sand-beige",
