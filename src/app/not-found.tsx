@@ -1,29 +1,13 @@
 import Link from "next/link";
 import { ArrowLeft } from "lucide-react";
-import { BrandLogo } from "@/components/ui/BrandLogo";
+import { StoreHeader } from "@/components/layout/StoreHeader";
 import { StoreFooter } from "@/components/layout/StoreFooter";
+import { BrandLogo } from "@/components/ui/BrandLogo";
 
 export default function NotFound() {
   return (
     <div className="flex min-h-screen flex-col bg-background text-foreground">
-      <header className="border-b border-border/70 bg-background/90 backdrop-blur-md">
-        <div className="mx-auto flex h-16 max-w-6xl items-center justify-between px-5 sm:px-8">
-          <Link
-            href="/"
-            className="flex items-center gap-2.5 focus:outline-none focus-visible:ring-2 focus-visible:ring-accent rounded-sm"
-            aria-label="Accueil CM"
-          >
-            <BrandLogo className="h-10" sizes="80px" />
-          </Link>
-
-          <Link
-            href="/#order"
-            className="rounded-full bg-foreground px-5 py-2 text-xs font-medium uppercase tracking-[0.16em] text-background transition-colors hover:bg-foreground/85"
-          >
-            Commander
-          </Link>
-        </div>
-      </header>
+      <StoreHeader ctaHref="/#catalogue" ctaLabel="Collection" />
 
       <main className="flex flex-1 items-center justify-center px-5 py-20 text-center">
         <div className="max-w-md">
@@ -38,8 +22,8 @@ export default function NotFound() {
             Page introuvable
           </h1>
           <p className="mt-4 text-sm leading-relaxed text-muted">
-            La page que vous recherchez n&apos;existe pas ou a été déplacée.
-            Retournez à l&apos;accueil pour découvrir Le Sac Foulard.
+            La page ou le produit que vous recherchez n&apos;existe pas ou a été
+            déplacé. Retournez au catalogue pour découvrir nos modèles.
           </p>
 
           <Link
@@ -47,7 +31,7 @@ export default function NotFound() {
             className="mt-8 inline-flex h-12 items-center justify-center gap-2 rounded-full bg-foreground px-7 text-xs font-medium uppercase tracking-[0.16em] text-background transition-colors hover:bg-foreground/85"
           >
             <ArrowLeft className="h-3.5 w-3.5" />
-            Retour à l&apos;accueil
+            Voir la collection
           </Link>
         </div>
       </main>

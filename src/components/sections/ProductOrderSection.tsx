@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo, useState, type FormEvent } from "react";
+import { useMemo, useRef, useState, type FormEvent } from "react";
 import Image from "next/image";
 import {
   Building2,
@@ -13,13 +13,9 @@ import {
   Plus,
 } from "lucide-react";
 import algeriaWilayas from "@/data/algeria-wilayas.json";
-import {
-  BAG_VARIANTS,
-  PRODUCT_DESCRIPTION,
-  PRODUCT_NAME,
-} from "@/data/products";
 import { formatPrice, siteConfig } from "@/lib/site";
 import { cn } from "@/lib/utils";
+import type { Product } from "@/types/product";
 
 type DeliveryType = "home" | "office";
 
@@ -30,6 +26,7 @@ interface WilayaEntry {
 }
 
 interface OrderConfirmation {
+  productName: string;
   name: string;
   phone: string;
   wilaya: string;
@@ -41,10 +38,15 @@ interface OrderConfirmation {
   total: number;
 }
 
+interface ProductOrderSectionProps {
+  product: Product;
+}
+
 const WILAYAS = algeriaWilayas as WilayaEntry[];
 
-export function ProductOrderSection() {
-  const [selectedId, setSelectedId] = useState(BAG_VARIANTS[0].id);
+export function ProductOrderSection({ product }: ProductOrderSectionProps) {
+  const variants = product.variants;
+  const [selectedId, setSelectedId] = useState(variants[0]?.id ?? "");
   const [quantity, setQuantity] = useState(1);
   const [name, setName] = useState("");
   const [phone, setPhone] = useState("");
@@ -56,17 +58,19 @@ export function ProductOrderSection() {
   const [confirmation, setConfirmation] = useState<OrderConfirmation | null>(
     null
   );
+  const formPanelRef = useRef<HTMLDivElement>(null);
 
   const selected =
-    BAG_VARIANTS.find((v) => v.id === selectedId) ?? BAG_VARIANTS[0];
+    variants.find((v) => v.id === selectedId) ?? variants[0];
 
+  const unitPrice = selected?.price ?? product.price;
   const selectedWilaya = useMemo(
     () => WILAYAS.find((w) => w.code === wilayaCode) ?? null,
     [wilayaCode]
   );
 
   const deliveryOption = siteConfig.delivery[delivery];
-  const subtotal = selected.price * quantity;
+  const subtotal = unitPrice * quantity;
   const total = subtotal + deliveryOption.price;
 
   const handleWilayaChange = (code: string) => {
@@ -83,6 +87,12 @@ export function ProductOrderSection() {
       return;
     }
 
+    const phoneDigits = phone.replace(/\D/g, "");
+    if (phoneDigits.length < 8 || phoneDigits.length > 15) {
+      setError("Veuillez entrer un numéro de téléphone valide (ex: 0550 00 00 00).");
+      return;
+    }
+
     setSubmitting(true);
     try {
       const wilayaLabel = `${selectedWilaya.code} - ${selectedWilaya.name}`;
@@ -90,16 +100,15 @@ export function ProductOrderSection() {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
+          productSlug: product.slug,
+          variantId: selected?.id,
           name: name.trim(),
           phone: phone.trim(),
           wilaya: wilayaLabel,
           commune: commune.trim(),
-          color: selected.shade,
+          color: selected?.shade ?? "Standard",
           quantity,
           deliveryMethod: delivery,
-          deliveryPrice: deliveryOption.price,
-          subtotal,
-          total,
         }),
       });
 
@@ -112,15 +121,22 @@ export function ProductOrderSection() {
       }
 
       setConfirmation({
+        productName: product.name,
         name: name.trim(),
         phone: phone.trim(),
         wilaya: wilayaLabel,
         commune: commune.trim(),
-        color: selected.shade,
+        color: selected?.shade ?? "Standard",
         quantity,
         deliveryLabel: deliveryOption.label,
         deliveryPrice: deliveryOption.price,
         total,
+      });
+      requestAnimationFrame(() => {
+        formPanelRef.current?.scrollIntoView({
+          behavior: "smooth",
+          block: "center",
+        });
       });
     } catch {
       setError(
@@ -142,81 +158,108 @@ export function ProductOrderSection() {
     setDelivery("home");
   };
 
+  const displayImage = selected?.image ?? product.heroImage;
+  const displayAlt = selected?.alt ?? product.heroAlt;
+  const displayPosition =
+    selected?.objectPosition ?? product.heroObjectPosition ?? "50% 50%";
+
   return (
     <section
       id="order"
-      className="mx-auto max-w-6xl px-4 py-8 sm:px-8 sm:py-16 lg:py-20 scroll-mt-14"
+      className="mx-auto max-w-6xl px-4 pt-4 pb-12 sm:px-8 sm:pt-6 sm:pb-20 scroll-mt-16"
     >
       <div className="grid grid-cols-1 gap-6 sm:gap-8 lg:grid-cols-12 lg:gap-x-12 lg:gap-y-8 items-start">
-        {/* Galerie produit : photo principale + 4 vignettes couleur */}
+        {/* Galerie produit : photo principale + vignettes couleur */}
         <div className="lg:col-span-7 lg:col-start-1">
           <div className="relative aspect-[4/3] w-full overflow-hidden rounded-md bg-surface shadow-sm">
             <Image
-              key={selected.id}
-              src={selected.image}
-              alt={selected.alt}
+              key={selected?.id ?? product.slug}
+              src={displayImage}
+              alt={displayAlt}
               fill
+              preload
+              fetchPriority="high"
               placeholder="blur"
               quality={92}
               sizes="(max-width: 1024px) 100vw, 680px"
-              style={{ objectPosition: selected.objectPosition }}
+              style={{ objectPosition: displayPosition }}
               className="object-cover"
             />
+
+            {product.badge && (
+              <span className="pointer-events-none absolute top-3.5 left-3.5 rounded-full bg-background/90 px-3 py-1 text-[10px] font-medium uppercase tracking-[0.16em] text-foreground backdrop-blur-sm">
+                {product.badge}
+              </span>
+            )}
           </div>
 
-          <div
-            className="mt-3 grid grid-cols-4 gap-2 sm:gap-3"
-            role="radiogroup"
-            aria-label="Choisir la couleur du sac"
-          >
-            {BAG_VARIANTS.map((variant) => {
-              const active = variant.id === selected.id;
-              return (
-                <button
-                  key={variant.id}
-                  type="button"
-                  role="radio"
-                  aria-checked={active}
-                  onClick={() => {
-                    setSelectedId(variant.id);
-                    if (confirmation) setConfirmation(null);
-                  }}
-                  className={cn(
-                    "group flex flex-col overflow-hidden rounded-md border bg-surface text-left transition-all cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-accent min-h-11",
-                    active
-                      ? "border-foreground ring-1 ring-foreground"
-                      : "border-border hover:border-foreground/40"
-                  )}
-                >
-                  <div className="relative aspect-[4/3] w-full overflow-hidden">
-                    <Image
-                      src={variant.image}
-                      alt={variant.shade}
-                      fill
-                      quality={85}
-                      sizes="(max-width: 640px) 24vw, 170px"
-                      style={{ objectPosition: variant.objectPosition }}
-                      className="object-cover transition-transform duration-300 group-hover:scale-105"
-                    />
-                  </div>
-                  <div className="flex items-center justify-center sm:justify-start gap-1.5 bg-background px-1.5 py-2 sm:px-2.5">
-                    <span
-                      className="h-2.5 w-2.5 shrink-0 rounded-full ring-1 ring-foreground/15"
-                      style={{ backgroundColor: variant.swatchHex }}
-                      aria-hidden="true"
-                    />
-                    <span className="truncate text-[11px] font-medium text-foreground">
-                      {variant.shade.split(" ")[0]}
-                    </span>
-                  </div>
-                </button>
-              );
-            })}
-          </div>
+          {variants.length > 1 && (
+            <div
+              className={cn(
+                "mt-3 grid gap-2 sm:gap-3",
+                variants.length <= 2
+                  ? "grid-cols-2"
+                  : variants.length === 3
+                    ? "grid-cols-3"
+                    : "grid-cols-4"
+              )}
+              role="radiogroup"
+              aria-label="Choisir la couleur du produit"
+            >
+              {variants.map((variant) => {
+                const active = variant.id === selected?.id;
+                return (
+                  <button
+                    key={variant.id}
+                    type="button"
+                    role="radio"
+                    aria-checked={active}
+                    onClick={() => {
+                      setSelectedId(variant.id);
+                      if (confirmation) setConfirmation(null);
+                    }}
+                    className={cn(
+                      "group flex flex-col overflow-hidden rounded-md border bg-surface text-left transition-all cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-accent min-h-11",
+                      active
+                        ? "border-foreground ring-1 ring-foreground"
+                        : "border-border hover:border-foreground/40"
+                    )}
+                  >
+                    <div className="relative aspect-[4/3] w-full overflow-hidden">
+                      <Image
+                        src={variant.image}
+                        alt={variant.shade}
+                        fill
+                        quality={85}
+                        sizes="(max-width: 640px) 24vw, 170px"
+                        style={{
+                          objectPosition: variant.objectPosition ?? "50% 50%",
+                        }}
+                        className="object-cover transition-transform duration-300 group-hover:scale-105"
+                      />
+                    </div>
+                    <div className="flex items-center justify-center sm:justify-start gap-1.5 bg-background px-1.5 py-2 sm:px-2.5">
+                      <span
+                        className="h-2.5 w-2.5 shrink-0 rounded-full ring-1 ring-foreground/15"
+                        style={{ backgroundColor: variant.swatchHex }}
+                        aria-hidden="true"
+                      />
+                      <span className="truncate text-[11px] font-medium text-foreground">
+                        {variant.shade.split(" ")[0]}
+                      </span>
+                    </div>
+                  </button>
+                );
+              })}
+            </div>
+          )}
         </div>
 
         {/* Formulaire de commande directe (mobile-first, 16px inputs) */}
-        <div className="lg:col-span-5 lg:col-start-8 lg:row-start-1 lg:row-span-2 lg:sticky lg:top-20">
+        <div
+          ref={formPanelRef}
+          className="lg:col-span-5 lg:col-start-8 lg:row-start-1 lg:row-span-2 lg:sticky lg:top-20"
+        >
           {confirmation ? (
             <div className="rounded-md border border-border bg-surface/50 p-6 sm:p-8 text-center">
               <CheckCircle2 className="mx-auto h-11 w-11 text-accent stroke-[1.5]" />
@@ -236,6 +279,12 @@ export function ProductOrderSection() {
               </p>
 
               <dl className="mt-6 space-y-2.5 border-y border-border py-4 text-sm text-left">
+                <div className="flex justify-between gap-4">
+                  <dt className="text-muted">Produit</dt>
+                  <dd className="font-medium text-foreground text-right">
+                    {confirmation.productName}
+                  </dd>
+                </div>
                 <div className="flex justify-between gap-4">
                   <dt className="text-muted">Couleur</dt>
                   <dd className="font-medium text-foreground">
@@ -284,53 +333,63 @@ export function ProductOrderSection() {
             >
               <div className="flex items-start justify-between gap-3 border-b border-border pb-4">
                 <div>
-                  <h2 className="font-serif text-[1.85rem] sm:text-3xl font-normal text-foreground leading-tight">
-                    {PRODUCT_NAME}
-                  </h2>
-                  <p className="mt-0.5 text-xs text-muted">
-                    {selected.shade} · {selected.scarfNote}
+                  <p className="text-[10px] font-medium uppercase tracking-[0.22em] text-accent">
+                    {product.category}
                   </p>
+                  <h1 className="mt-1 font-serif text-[1.95rem] sm:text-3xl font-normal text-foreground leading-tight">
+                    {product.name}
+                  </h1>
+                  {selected && (
+                    <p className="mt-0.5 text-xs text-muted">
+                      {selected.shade}
+                      {selected.note ? ` · ${selected.note}` : ""}
+                    </p>
+                  )}
                 </div>
-                <p className="text-lg sm:text-xl font-semibold text-foreground tabular-nums whitespace-nowrap pt-1">
-                  {formatPrice(selected.price)}
+                <p className="text-lg sm:text-xl font-semibold text-foreground tabular-nums whitespace-nowrap pt-4">
+                  {formatPrice(unitPrice)}
                 </p>
               </div>
 
               {/* Sélecteur de couleur */}
-              <div className="mt-4">
-                <p className="text-[11px] font-medium uppercase tracking-[0.18em] text-muted">
-                  Couleur :{" "}
-                  <span className="text-foreground">{selected.shade}</span>
-                </p>
-                <div className="mt-2 grid grid-cols-2 gap-2">
-                  {BAG_VARIANTS.map((variant) => {
-                    const active = variant.id === selected.id;
-                    return (
-                      <button
-                        key={variant.id}
-                        type="button"
-                        onClick={() => setSelectedId(variant.id)}
-                        className={cn(
-                          "inline-flex min-h-11 items-center gap-2 rounded-full border px-3 py-2 text-xs font-medium transition-colors cursor-pointer",
-                          active
-                            ? "border-foreground bg-foreground text-background"
-                            : "border-border bg-background text-foreground hover:border-foreground/40"
-                        )}
-                      >
-                        <span
+              {variants.length > 1 && (
+                <div className="mt-4">
+                  <p className="text-[11px] font-medium uppercase tracking-[0.18em] text-muted">
+                    Couleur :{" "}
+                    <span className="text-foreground">{selected?.shade}</span>
+                  </p>
+                  <div className="mt-2 grid grid-cols-2 gap-2">
+                    {variants.map((variant) => {
+                      const active = variant.id === selected?.id;
+                      return (
+                        <button
+                          key={variant.id}
+                          type="button"
+                          onClick={() => setSelectedId(variant.id)}
                           className={cn(
-                            "h-3 w-3 shrink-0 rounded-full ring-1",
-                            active ? "ring-background/40" : "ring-foreground/20"
+                            "inline-flex min-h-11 items-center gap-2 rounded-full border px-3 py-2 text-xs font-medium transition-colors cursor-pointer",
+                            active
+                              ? "border-foreground bg-foreground text-background"
+                              : "border-border bg-background text-foreground hover:border-foreground/40"
                           )}
-                          style={{ backgroundColor: variant.swatchHex }}
-                          aria-hidden="true"
-                        />
-                        <span className="truncate">{variant.shade}</span>
-                      </button>
-                    );
-                  })}
+                        >
+                          <span
+                            className={cn(
+                              "h-3 w-3 shrink-0 rounded-full ring-1",
+                              active
+                                ? "ring-background/40"
+                                : "ring-foreground/20"
+                            )}
+                            style={{ backgroundColor: variant.swatchHex }}
+                            aria-hidden="true"
+                          />
+                          <span className="truncate">{variant.shade}</span>
+                        </button>
+                      );
+                    })}
+                  </div>
                 </div>
-              </div>
+              )}
 
               {/* Quantité */}
               <div className="mt-4 flex items-center justify-between">
@@ -351,8 +410,9 @@ export function ProductOrderSection() {
                   </span>
                   <button
                     type="button"
-                    onClick={() => setQuantity((q) => q + 1)}
-                    className="inline-flex h-10 w-10 items-center justify-center rounded-r-full text-foreground hover:bg-surface active:bg-surface cursor-pointer"
+                    onClick={() => setQuantity((q) => Math.min(20, q + 1))}
+                    disabled={quantity >= 20}
+                    className="inline-flex h-10 w-10 items-center justify-center rounded-r-full text-foreground hover:bg-surface active:bg-surface disabled:opacity-40 cursor-pointer"
                     aria-label="Augmenter la quantité"
                   >
                     <Plus className="h-4 w-4" />
@@ -526,7 +586,7 @@ export function ProductOrderSection() {
               <div className="mt-5 space-y-1.5 rounded-md bg-surface/65 px-4 py-3.5 text-sm">
                 <div className="flex justify-between text-muted">
                   <span>
-                    {PRODUCT_NAME} × {quantity}
+                    {product.name} × {quantity}
                   </span>
                   <span className="tabular-nums">{formatPrice(subtotal)}</span>
                 </div>
@@ -574,15 +634,15 @@ export function ProductOrderSection() {
           <p className="text-[11px] font-medium uppercase tracking-[0.22em] text-accent">
             À propos du modèle
           </p>
-          <h3 className="mt-2 font-serif text-2xl sm:text-3xl font-normal leading-snug text-foreground">
-            {PRODUCT_DESCRIPTION.heading}
-          </h3>
+          <h2 className="mt-2 font-serif text-2xl sm:text-3xl font-normal leading-snug text-foreground">
+            {product.description.heading}
+          </h2>
           <p className="mt-3 text-sm sm:text-[15px] leading-relaxed text-muted">
-            {PRODUCT_DESCRIPTION.body}
+            {product.description.body}
           </p>
 
           <ul className="mt-5 grid grid-cols-1 gap-3 sm:grid-cols-2">
-            {PRODUCT_DESCRIPTION.highlights.map((item) => (
+            {product.description.highlights.map((item) => (
               <li
                 key={item}
                 className="flex items-start gap-2.5 text-sm text-foreground/90"

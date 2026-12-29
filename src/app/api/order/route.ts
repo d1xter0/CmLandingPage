@@ -1,6 +1,10 @@
 import { NextResponse } from "next/server";
+import { getProductBySlug } from "@/data/products";
+import { siteConfig } from "@/lib/site";
 
 interface OrderPayload {
+  productSlug: string;
+  variantId?: string;
   name: string;
   phone: string;
   wilaya: string;
@@ -15,11 +19,11 @@ export async function POST(req: Request) {
     const body = (await req.json()) as Partial<OrderPayload>;
 
     if (
+      !body.productSlug?.trim() ||
       !body.name?.trim() ||
       !body.phone?.trim() ||
       !body.wilaya?.trim() ||
-      !body.commune?.trim() ||
-      !body.color?.trim()
+      !body.commune?.trim()
     ) {
       return NextResponse.json(
         { ok: false, error: "Veuillez remplir tous les champs obligatoires." },
@@ -27,20 +31,50 @@ export async function POST(req: Request) {
       );
     }
 
-    const quantity = Math.max(1, Number(body.quantity) || 1);
+    const phoneDigits = body.phone.replace(/\D/g, "");
+    if (phoneDigits.length < 8 || phoneDigits.length > 15) {
+      return NextResponse.json(
+        {
+          ok: false,
+          error: "Veuillez entrer un numéro de téléphone valide.",
+        },
+        { status: 400 }
+      );
+    }
+
+    const product = getProductBySlug(body.productSlug.trim());
+    if (!product) {
+      return NextResponse.json(
+        { ok: false, error: "Produit introuvable." },
+        { status: 404 }
+      );
+    }
+
+    const variant = body.variantId
+      ? product.variants.find((v) => v.id === body.variantId)
+      : product.variants.find((v) => v.shade === body.color?.trim());
+
+    const unitPrice = variant?.price ?? product.price;
+    const colorLabel = variant?.shade ?? body.color?.trim() ?? "Standard";
+    const quantity = Math.max(1, Math.min(20, Math.floor(Number(body.quantity) || 1)));
     const isOffice = body.deliveryMethod === "office";
-    const deliveryPrice = isOffice ? 500 : 700;
-    const subtotal = 3200 * quantity;
+    const deliveryOption = isOffice
+      ? siteConfig.delivery.office
+      : siteConfig.delivery.home;
+    const deliveryPrice = deliveryOption.price;
+    const subtotal = unitPrice * quantity;
 
     const order = {
       createdAt: new Date().toISOString(),
+      product: product.name,
+      productSlug: product.slug,
       name: body.name.trim(),
       phone: body.phone.trim(),
       wilaya: body.wilaya.trim(),
       commune: body.commune.trim(),
-      color: body.color.trim(),
+      color: colorLabel,
       quantity,
-      deliveryMethod: isOffice ? "Livraison au bureau" : "Livraison à domicile",
+      deliveryMethod: deliveryOption.label,
       deliveryPrice,
       subtotal,
       total: subtotal + deliveryPrice,
@@ -54,6 +88,7 @@ export async function POST(req: Request) {
         body: JSON.stringify(order),
         redirect: "follow",
         cache: "no-store",
+        signal: AbortSignal.timeout(10000),
       });
 
       const text = await res.text();

@@ -1,12 +1,12 @@
 export const siteConfig = {
   name: "CM",
-  tagline: "Sac à main signature",
-  title: "CM — Le Sac Foulard",
+  tagline: "Boutique de sacs signature",
+  title: "CM — Sacs à main & Collection",
   description:
-    "Commandez Le Sac Foulard en quatre couleurs intemporelles. Livraison rapide dans les 58 wilayas d'Algérie — à domicile 700 DA ou au bureau 500 DA.",
+    "Découvrez notre collection de sacs à main élégants. Commande directe sans panier avec livraison rapide dans les 58 wilayas d'Algérie — à domicile 700 DA ou au bureau 500 DA.",
   url: "https://cmluxesac.vercel.app/",
   currency: "DA",
-  productPrice: 3200,
+  defaultPrice: 3200,
   delivery: {
     home: { id: "home", label: "Livraison à domicile", price: 700 },
     office: { id: "office", label: "Livraison au bureau", price: 500 },
