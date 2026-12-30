@@ -1,6 +1,6 @@
 import Image from "next/image";
 import Link from "next/link";
-import { Truck, Wallet, PhoneCall, ArrowUpRight } from "lucide-react";
+import { ArrowUpRight } from "lucide-react";
 import { ProductCard } from "@/components/ui/ProductCard";
 import { LOOKBOOK_ITEMS } from "@/data/products";
 import { siteConfig } from "@/lib/site";
@@ -101,53 +101,9 @@ export function CatalogSection({ products }: CatalogSectionProps) {
         </div>
       </section>
 
-      {/* Réassurance + invitation réseaux sociaux */}
-      <section className="mx-auto max-w-6xl px-4 py-12 sm:px-8 sm:py-16">
-        <div className="grid grid-cols-1 gap-4 rounded-md border border-border bg-background p-5 sm:grid-cols-3 sm:p-7">
-          <div className="flex items-center gap-3.5">
-            <span className="inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-surface border border-border text-accent">
-              <Truck className="h-4 w-4 stroke-[1.6]" />
-            </span>
-            <div>
-              <p className="text-xs font-semibold uppercase tracking-[0.12em] text-foreground">
-                Livraison 58 wilayas
-              </p>
-              <p className="mt-0.5 text-xs text-muted">
-                Domicile 700 DA · Bureau 500 DA
-              </p>
-            </div>
-          </div>
-
-          <div className="flex items-center gap-3.5">
-            <span className="inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-surface border border-border text-accent">
-              <Wallet className="h-4 w-4 stroke-[1.6]" />
-            </span>
-            <div>
-              <p className="text-xs font-semibold uppercase tracking-[0.12em] text-foreground">
-                Paiement à la livraison
-              </p>
-              <p className="mt-0.5 text-xs text-muted">
-                Commandez sans carte ni compte
-              </p>
-            </div>
-          </div>
-
-          <div className="flex items-center gap-3.5">
-            <span className="inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-surface border border-border text-accent">
-              <PhoneCall className="h-4 w-4 stroke-[1.6]" />
-            </span>
-            <div>
-              <p className="text-xs font-semibold uppercase tracking-[0.12em] text-foreground">
-                Confirmation rapide
-              </p>
-              <p className="mt-0.5 text-xs text-muted">
-                Appel avant chaque expédition
-              </p>
-            </div>
-          </div>
-        </div>
-
-        <div className="mt-6 flex flex-col items-center justify-between gap-4 rounded-md border border-border bg-surface/50 px-5 py-6 text-center sm:flex-row sm:px-8 sm:text-left">
+      {/* Invitation réseaux sociaux */}
+      <section className="mx-auto max-w-6xl px-4 py-10 sm:px-8 sm:py-14">
+        <div className="flex flex-col items-center justify-between gap-4 rounded-md border border-border bg-surface/50 px-5 py-6 text-center sm:flex-row sm:px-8 sm:text-left">
           <div>
             <p className="font-serif text-2xl font-normal text-foreground">
               Suivez nos arrivages
