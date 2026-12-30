@@ -3,17 +3,25 @@
 import { useMemo, useRef, useState, type FormEvent } from "react";
 import Image from "next/image";
 import {
+  AlertCircle,
   Building2,
   Check,
   CheckCircle2,
   ChevronDown,
   Home,
-  Loader2,
   Minus,
   Plus,
 } from "lucide-react";
+import { SocialLinks } from "@/components/ui/SocialLinks";
 import algeriaWilayas from "@/data/algeria-wilayas.json";
 import { formatPrice, siteConfig } from "@/lib/site";
+import {
+  hasFieldErrors,
+  sanitizeNameInput,
+  sanitizePhoneInput,
+  validateOrderFields,
+  type OrderFieldErrors,
+} from "@/lib/validation";
 import { cn } from "@/lib/utils";
 import type { Product } from "@/types/product";
 
@@ -53,17 +61,17 @@ export function ProductOrderSection({ product }: ProductOrderSectionProps) {
   const [wilayaCode, setWilayaCode] = useState("");
   const [commune, setCommune] = useState("");
   const [delivery, setDelivery] = useState<DeliveryType>("home");
-  const [submitting, setSubmitting] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const [fieldErrors, setFieldErrors] = useState<OrderFieldErrors>({});
+  const [syncError, setSyncError] = useState<string | null>(null);
   const [confirmation, setConfirmation] = useState<OrderConfirmation | null>(
     null
   );
   const formPanelRef = useRef<HTMLDivElement>(null);
+  const lastPayloadRef = useRef<string | null>(null);
 
-  const selected =
-    variants.find((v) => v.id === selectedId) ?? variants[0];
-
+  const selected = variants.find((v) => v.id === selectedId) ?? variants[0];
   const unitPrice = selected?.price ?? product.price;
+
   const selectedWilaya = useMemo(
     () => WILAYAS.find((w) => w.code === wilayaCode) ?? null,
     [wilayaCode]
@@ -73,83 +81,127 @@ export function ProductOrderSection({ product }: ProductOrderSectionProps) {
   const subtotal = unitPrice * quantity;
   const total = subtotal + deliveryOption.price;
 
-  const handleWilayaChange = (code: string) => {
-    setWilayaCode(code);
-    setCommune("");
-  };
-
-  const handleSubmit = async (e: FormEvent<HTMLFormElement>) => {
-    e.preventDefault();
-    setError(null);
-
-    if (!name.trim() || !phone.trim() || !selectedWilaya || !commune.trim()) {
-      setError("Veuillez renseigner votre nom, téléphone, wilaya et commune.");
-      return;
-    }
-
-    const phoneDigits = phone.replace(/\D/g, "");
-    if (phoneDigits.length < 8 || phoneDigits.length > 15) {
-      setError("Veuillez entrer un numéro de téléphone valide (ex: 0550 00 00 00).");
-      return;
-    }
-
-    setSubmitting(true);
+  const sendOrderInBackground = async (payloadJson: string) => {
+    setSyncError(null);
     try {
-      const wilayaLabel = `${selectedWilaya.code} - ${selectedWilaya.name}`;
       const res = await fetch("/api/order", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          productSlug: product.slug,
-          variantId: selected?.id,
-          name: name.trim(),
-          phone: phone.trim(),
-          wilaya: wilayaLabel,
-          commune: commune.trim(),
-          color: selected?.shade ?? "Standard",
-          quantity,
-          deliveryMethod: delivery,
-        }),
+        body: payloadJson,
+        keepalive: true,
       });
-
       const data = (await res.json()) as { ok?: boolean; error?: string };
       if (!res.ok || !data.ok) {
-        setError(
-          data.error ?? "Impossible d'envoyer la commande. Veuillez réessayer."
+        setSyncError(
+          data.error ?? "L'envoi a échoué. Veuillez réessayer ci-dessous."
         );
-        return;
       }
-
-      setConfirmation({
-        productName: product.name,
-        name: name.trim(),
-        phone: phone.trim(),
-        wilaya: wilayaLabel,
-        commune: commune.trim(),
-        color: selected?.shade ?? "Standard",
-        quantity,
-        deliveryLabel: deliveryOption.label,
-        deliveryPrice: deliveryOption.price,
-        total,
-      });
-      requestAnimationFrame(() => {
-        formPanelRef.current?.scrollIntoView({
-          behavior: "smooth",
-          block: "center",
-        });
-      });
     } catch {
-      setError(
-        "Erreur de connexion. Vérifiez votre réseau et veuillez réessayer."
+      setSyncError(
+        "Connexion interrompue. Appuyez sur Réessayer pour confirmer l'envoi."
       );
-    } finally {
-      setSubmitting(false);
     }
+  };
+
+  const handleNameChange = (value: string) => {
+    const cleaned = sanitizeNameInput(value);
+    setName(cleaned);
+    if (fieldErrors.name) {
+      setFieldErrors((prev) => ({ ...prev, name: undefined }));
+    }
+  };
+
+  const handlePhoneChange = (value: string) => {
+    const cleaned = sanitizePhoneInput(value);
+    setPhone(cleaned);
+    if (fieldErrors.phone) {
+      setFieldErrors((prev) => ({ ...prev, phone: undefined }));
+    }
+  };
+
+  const handleWilayaChange = (code: string) => {
+    setWilayaCode(code);
+    setCommune("");
+    if (fieldErrors.wilaya || fieldErrors.commune) {
+      setFieldErrors((prev) => ({
+        ...prev,
+        wilaya: undefined,
+        commune: undefined,
+      }));
+    }
+  };
+
+  const handleCommuneChange = (value: string) => {
+    setCommune(value);
+    if (fieldErrors.commune) {
+      setFieldErrors((prev) => ({ ...prev, commune: undefined }));
+    }
+  };
+
+  const handleSubmit = (e: FormEvent<HTMLFormElement>) => {
+    e.preventDefault();
+
+    const wilayaLabel = selectedWilaya
+      ? `${selectedWilaya.code} - ${selectedWilaya.name}`
+      : "";
+
+    const errors = validateOrderFields({
+      name,
+      phone,
+      wilaya: wilayaLabel,
+      commune,
+    });
+
+    if (hasFieldErrors(errors)) {
+      setFieldErrors(errors);
+      return;
+    }
+
+    setFieldErrors({});
+
+    const payloadJson = JSON.stringify({
+      productSlug: product.slug,
+      variantId: selected?.id,
+      name: name.trim(),
+      phone: phone.trim(),
+      wilaya: wilayaLabel,
+      commune: commune.trim(),
+      color: selected?.shade ?? "Standard",
+      quantity,
+      deliveryMethod: delivery,
+    });
+
+    lastPayloadRef.current = payloadJson;
+
+    // Instant optimistic confirmation — zero waiting for Google Sheets latency
+    setConfirmation({
+      productName: product.name,
+      name: name.trim(),
+      phone: phone.trim(),
+      wilaya: wilayaLabel,
+      commune: commune.trim(),
+      color: selected?.shade ?? "Standard",
+      quantity,
+      deliveryLabel: deliveryOption.label,
+      deliveryPrice: deliveryOption.price,
+      total,
+    });
+
+    requestAnimationFrame(() => {
+      formPanelRef.current?.scrollIntoView({
+        behavior: "smooth",
+        block: "center",
+      });
+    });
+
+    void sendOrderInBackground(payloadJson);
   };
 
   const handleReset = () => {
     setConfirmation(null);
-    setError(null);
+    setFieldErrors({});
+    setSyncError(null);
+    lastPayloadRef.current = null;
     setName("");
     setPhone("");
     setWilayaCode("");
@@ -272,11 +324,34 @@ export function ProductOrderSection({ product }: ProductOrderSectionProps) {
                   {confirmation.name}
                 </span>
                 . Nous vous contacterons au{" "}
-                <span className="text-foreground font-medium">
+                <span className="text-foreground font-medium tabular-nums">
                   {confirmation.phone}
                 </span>{" "}
                 très prochainement pour confirmer votre livraison.
               </p>
+
+              {syncError && (
+                <div
+                  role="alert"
+                  className="mt-4 flex flex-col items-center gap-2 rounded-md border border-red-200 bg-red-50 px-4 py-3 text-xs text-red-800"
+                >
+                  <p className="flex items-center gap-1.5 font-medium">
+                    <AlertCircle className="h-4 w-4 shrink-0" />
+                    {syncError}
+                  </p>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (lastPayloadRef.current) {
+                        void sendOrderInBackground(lastPayloadRef.current);
+                      }
+                    }}
+                    className="rounded-full bg-red-800 px-4 py-1.5 text-[11px] font-medium uppercase tracking-[0.12em] text-white cursor-pointer hover:bg-red-900"
+                  >
+                    Réessayer
+                  </button>
+                </div>
+              )}
 
               <dl className="mt-6 space-y-2.5 border-y border-border py-4 text-sm text-left">
                 <div className="flex justify-between gap-4">
@@ -318,6 +393,14 @@ export function ProductOrderSection({ product }: ProductOrderSectionProps) {
                 </div>
               </dl>
 
+              {/* Réseaux sociaux pour suivre la boutique */}
+              <div className="mt-6">
+                <p className="text-[11px] font-medium uppercase tracking-[0.2em] text-muted">
+                  Suivez-nous pour voir nos nouveautés
+                </p>
+                <SocialLinks variant="pills" className="mt-3" />
+              </div>
+
               <button
                 type="button"
                 onClick={handleReset}
@@ -329,6 +412,7 @@ export function ProductOrderSection({ product }: ProductOrderSectionProps) {
           ) : (
             <form
               onSubmit={handleSubmit}
+              noValidate
               className="rounded-md border border-border bg-background p-5 sm:p-7 shadow-sm"
             >
               <div className="flex items-start justify-between gap-3 border-b border-border pb-4">
@@ -420,14 +504,14 @@ export function ProductOrderSection({ product }: ProductOrderSectionProps) {
                 </div>
               </div>
 
-              {/* Coordonnées client */}
+              {/* Coordonnées client (validation stricte) */}
               <div className="mt-5 space-y-3.5 border-t border-border pt-5">
                 <div>
                   <label
                     htmlFor="customer-name"
                     className="block text-[11px] font-medium uppercase tracking-[0.16em] text-muted mb-1.5"
                   >
-                    Nom complet
+                    Nom complet <span className="text-red-600">*</span>
                   </label>
                   <input
                     id="customer-name"
@@ -436,10 +520,24 @@ export function ProductOrderSection({ product }: ProductOrderSectionProps) {
                     required
                     autoComplete="name"
                     value={name}
-                    onChange={(e) => setName(e.target.value)}
-                    placeholder="Entrez votre nom complet"
-                    className="h-12 w-full rounded-md border border-border bg-background px-3.5 text-base text-foreground placeholder:text-muted/60 focus:border-foreground focus:outline-none focus:ring-1 focus:ring-foreground"
+                    onChange={(e) => handleNameChange(e.target.value)}
+                    placeholder="Lettres uniquement (ex: Amira Benali)"
+                    aria-invalid={Boolean(fieldErrors.name)}
+                    className={cn(
+                      "h-12 w-full rounded-md border bg-background px-3.5 text-base text-foreground placeholder:text-muted/60 focus:outline-none focus:ring-1",
+                      fieldErrors.name
+                        ? "border-red-600 focus:border-red-600 focus:ring-red-600"
+                        : "border-border focus:border-foreground focus:ring-foreground"
+                    )}
                   />
+                  {fieldErrors.name && (
+                    <p
+                      role="alert"
+                      className="mt-1 text-xs font-medium text-red-700"
+                    >
+                      {fieldErrors.name}
+                    </p>
+                  )}
                 </div>
 
                 <div>
@@ -447,20 +545,35 @@ export function ProductOrderSection({ product }: ProductOrderSectionProps) {
                     htmlFor="customer-phone"
                     className="block text-[11px] font-medium uppercase tracking-[0.16em] text-muted mb-1.5"
                   >
-                    Numéro de téléphone
+                    Numéro de téléphone <span className="text-red-600">*</span>
                   </label>
                   <input
                     id="customer-phone"
                     name="phone"
                     type="tel"
-                    inputMode="tel"
+                    inputMode="numeric"
+                    maxLength={10}
                     required
                     autoComplete="tel"
                     value={phone}
-                    onChange={(e) => setPhone(e.target.value)}
-                    placeholder="05 / 06 / 07 ..."
-                    className="h-12 w-full rounded-md border border-border bg-background px-3.5 text-base text-foreground placeholder:text-muted/60 focus:border-foreground focus:outline-none focus:ring-1 focus:ring-foreground"
+                    onChange={(e) => handlePhoneChange(e.target.value)}
+                    placeholder="05 / 06 / 07 — 10 chiffres"
+                    aria-invalid={Boolean(fieldErrors.phone)}
+                    className={cn(
+                      "h-12 w-full rounded-md border bg-background px-3.5 text-base text-foreground placeholder:text-muted/60 focus:outline-none focus:ring-1 tabular-nums",
+                      fieldErrors.phone
+                        ? "border-red-600 focus:border-red-600 focus:ring-red-600"
+                        : "border-border focus:border-foreground focus:ring-foreground"
+                    )}
                   />
+                  {fieldErrors.phone && (
+                    <p
+                      role="alert"
+                      className="mt-1 text-xs font-medium text-red-700"
+                    >
+                      {fieldErrors.phone}
+                    </p>
+                  )}
                 </div>
 
                 {/* Wilaya (les 58 wilayas d'Algérie) */}
@@ -469,7 +582,7 @@ export function ProductOrderSection({ product }: ProductOrderSectionProps) {
                     htmlFor="customer-wilaya"
                     className="block text-[11px] font-medium uppercase tracking-[0.16em] text-muted mb-1.5"
                   >
-                    Wilaya
+                    Wilaya <span className="text-red-600">*</span>
                   </label>
                   <div className="relative">
                     <select
@@ -478,7 +591,13 @@ export function ProductOrderSection({ product }: ProductOrderSectionProps) {
                       required
                       value={wilayaCode}
                       onChange={(e) => handleWilayaChange(e.target.value)}
-                      className="h-12 w-full appearance-none rounded-md border border-border bg-background pl-3.5 pr-10 text-base text-foreground focus:border-foreground focus:outline-none focus:ring-1 focus:ring-foreground"
+                      aria-invalid={Boolean(fieldErrors.wilaya)}
+                      className={cn(
+                        "h-12 w-full appearance-none rounded-md border bg-background pl-3.5 pr-10 text-base text-foreground focus:outline-none focus:ring-1",
+                        fieldErrors.wilaya
+                          ? "border-red-600 focus:border-red-600 focus:ring-red-600"
+                          : "border-border focus:border-foreground focus:ring-foreground"
+                      )}
                     >
                       <option value="">Sélectionnez votre wilaya</option>
                       {WILAYAS.map((w) => (
@@ -492,6 +611,14 @@ export function ProductOrderSection({ product }: ProductOrderSectionProps) {
                       className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 h-4 w-4 text-muted"
                     />
                   </div>
+                  {fieldErrors.wilaya && (
+                    <p
+                      role="alert"
+                      className="mt-1 text-xs font-medium text-red-700"
+                    >
+                      {fieldErrors.wilaya}
+                    </p>
+                  )}
                 </div>
 
                 {/* Commune (s'affiche après sélection de la wilaya) */}
@@ -501,7 +628,7 @@ export function ProductOrderSection({ product }: ProductOrderSectionProps) {
                       htmlFor="customer-commune"
                       className="block text-[11px] font-medium uppercase tracking-[0.16em] text-muted mb-1.5"
                     >
-                      Commune
+                      Commune <span className="text-red-600">*</span>
                     </label>
                     <div className="relative">
                       <select
@@ -509,8 +636,14 @@ export function ProductOrderSection({ product }: ProductOrderSectionProps) {
                         name="commune"
                         required
                         value={commune}
-                        onChange={(e) => setCommune(e.target.value)}
-                        className="h-12 w-full appearance-none rounded-md border border-border bg-background pl-3.5 pr-10 text-base text-foreground focus:border-foreground focus:outline-none focus:ring-1 focus:ring-foreground"
+                        onChange={(e) => handleCommuneChange(e.target.value)}
+                        aria-invalid={Boolean(fieldErrors.commune)}
+                        className={cn(
+                          "h-12 w-full appearance-none rounded-md border bg-background pl-3.5 pr-10 text-base text-foreground focus:outline-none focus:ring-1",
+                          fieldErrors.commune
+                            ? "border-red-600 focus:border-red-600 focus:ring-red-600"
+                            : "border-border focus:border-foreground focus:ring-foreground"
+                        )}
                       >
                         <option value="">
                           Sélectionnez votre commune ({selectedWilaya.name})
@@ -526,6 +659,14 @@ export function ProductOrderSection({ product }: ProductOrderSectionProps) {
                         className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 h-4 w-4 text-muted"
                       />
                     </div>
+                    {fieldErrors.commune && (
+                      <p
+                        role="alert"
+                        className="mt-1 text-xs font-medium text-red-700"
+                      >
+                        {fieldErrors.commune}
+                      </p>
+                    )}
                   </div>
                 )}
               </div>
@@ -602,24 +743,11 @@ export function ProductOrderSection({ product }: ProductOrderSectionProps) {
                 </div>
               </div>
 
-              {error && (
-                <p
-                  role="alert"
-                  className="mt-3 text-xs font-medium text-red-700"
-                >
-                  {error}
-                </p>
-              )}
-
               <button
                 type="submit"
-                disabled={submitting}
-                className="mt-4 inline-flex h-13 w-full items-center justify-center gap-2 rounded-full bg-foreground text-xs font-medium uppercase tracking-[0.16em] text-background transition-colors hover:bg-foreground/85 active:bg-foreground/80 disabled:opacity-60 cursor-pointer"
+                className="mt-4 inline-flex h-13 w-full items-center justify-center rounded-full bg-foreground text-xs font-medium uppercase tracking-[0.16em] text-background transition-colors hover:bg-foreground/85 active:bg-foreground/80 cursor-pointer"
               >
-                {submitting && <Loader2 className="h-4 w-4 animate-spin" />}
-                {submitting
-                  ? "Envoi en cours..."
-                  : `Commander · ${formatPrice(total)}`}
+                Commander · {formatPrice(total)}
               </button>
 
               <p className="mt-2.5 text-center text-[11px] text-muted">

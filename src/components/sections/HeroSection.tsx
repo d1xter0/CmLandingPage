@@ -53,14 +53,6 @@ export function HeroSection() {
                   <ArrowDown className="h-3.5 w-3.5" />
                 </a>
               </div>
-
-              <div className="mt-7 flex items-center gap-5 text-[11px] font-medium uppercase tracking-[0.16em] text-foreground/70">
-                <span>{modelCount} modèles</span>
-                <span className="h-1 w-1 rounded-full bg-accent" aria-hidden="true" />
-                <span>{colorCount} coloris</span>
-                <span className="h-1 w-1 rounded-full bg-accent" aria-hidden="true" />
-                <span>58 wilayas</span>
-              </div>
             </div>
           </div>
         </div>
