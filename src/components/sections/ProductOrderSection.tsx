@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo, useRef, useState, type FormEvent } from "react";
+import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import Image from "next/image";
 import {
   AlertCircle,
@@ -15,6 +15,7 @@ import {
 import { SocialLinks } from "@/components/ui/SocialLinks";
 import algeriaWilayas from "@/data/algeria-wilayas.json";
 import { formatPrice, siteConfig } from "@/lib/site";
+import { trackPurchase, trackViewContent } from "@/lib/meta-pixel";
 import {
   hasFieldErrors,
   sanitizeNameInput,
@@ -80,6 +81,15 @@ export function ProductOrderSection({ product }: ProductOrderSectionProps) {
   const deliveryOption = siteConfig.delivery[delivery];
   const subtotal = unitPrice * quantity;
   const total = subtotal + deliveryOption.price;
+
+  useEffect(() => {
+    trackViewContent({
+      id: product.slug,
+      name: product.name,
+      value: product.price,
+      currency: "DZD",
+    });
+  }, [product.slug, product.name, product.price]);
 
   const sendOrderInBackground = async (payloadJson: string) => {
     setSyncError(null);
@@ -174,6 +184,15 @@ export function ProductOrderSection({ product }: ProductOrderSectionProps) {
     lastPayloadRef.current = payloadJson;
 
     // Instant optimistic confirmation — zero waiting for Google Sheets latency
+    trackPurchase({
+      id: product.slug,
+      name: product.name,
+      variant: selected?.shade,
+      quantity,
+      value: total,
+      currency: "DZD",
+    });
+
     setConfirmation({
       productName: product.name,
       name: name.trim(),
