@@ -20,9 +20,49 @@ interface OrderPayload {
   color: string;
   quantity: number;
   deliveryMethod: "home" | "office";
+  website?: string; // honeypot
+  elapsedMs?: number; // anti-bot minimum fill time
 }
 
 const WILAYAS = algeriaWilayas as WilayaEntry[];
+
+// Lightweight best-effort duplicate guard for burst double-clicks on warm instances
+const recentOrders = new Map<string, number>();
+const DUPLICATE_WINDOW_MS = 5 * 60 * 1000;
+const MIN_FILL_TIME_MS = 2000;
+
+function isAllowedOrigin(req: Request): boolean {
+  if (process.env.NODE_ENV !== "production") return true;
+
+  const originHeader = req.headers.get("origin");
+  const refererHeader = req.headers.get("referer");
+  const source = originHeader ?? refererHeader;
+  if (!source) return false;
+
+  try {
+    const sourceHost = new URL(source).host;
+    const reqHost = req.headers.get("host") ?? "";
+    const siteHost = new URL(siteConfig.url).host;
+    return sourceHost === reqHost || sourceHost === siteHost;
+  } catch {
+    return false;
+  }
+}
+
+function isDuplicateBurst(key: string): boolean {
+  const now = Date.now();
+  if (recentOrders.size > 500) {
+    for (const [k, ts] of recentOrders) {
+      if (now - ts > DUPLICATE_WINDOW_MS) recentOrders.delete(k);
+    }
+  }
+  const prev = recentOrders.get(key);
+  if (prev && now - prev < DUPLICATE_WINDOW_MS) {
+    return true;
+  }
+  recentOrders.set(key, now);
+  return false;
+}
 
 async function sendToGoogleSheet(
   scriptUrl: string,
@@ -60,7 +100,22 @@ async function sendToGoogleSheet(
 
 export async function POST(req: Request) {
   try {
+    if (!isAllowedOrigin(req)) {
+      return NextResponse.json(
+        { ok: false, error: "Origine non autorisée." },
+        { status: 403 }
+      );
+    }
+
     const body = (await req.json()) as Partial<OrderPayload>;
+
+    // Silent drop for bots (honeypot filled or submitted instantaneously)
+    if (
+      (typeof body.website === "string" && body.website.trim().length > 0) ||
+      (typeof body.elapsedMs === "number" && body.elapsedMs < MIN_FILL_TIME_MS)
+    ) {
+      return NextResponse.json({ ok: true, mode: "filtered" });
+    }
 
     const rawName = String(body.name ?? "");
     const rawPhone = String(body.phone ?? "");
@@ -115,6 +170,7 @@ export async function POST(req: Request) {
 
     const unitPrice = variant?.price ?? product.price;
     const colorLabel = variant?.shade ?? body.color?.trim() ?? "Standard";
+    const cleanPhone = rawPhone.replace(/\s+/g, "");
     const quantity = Math.max(
       1,
       Math.min(20, Math.floor(Number(body.quantity) || 1))
@@ -126,12 +182,24 @@ export async function POST(req: Request) {
     const deliveryPrice = deliveryOption.price;
     const subtotal = unitPrice * quantity;
 
-    const order = {
+    const dupKey = `${cleanPhone}|${product.slug}|${colorLabel}`;
+    if (isDuplicateBurst(dupKey)) {
+      return NextResponse.json(
+        {
+          ok: false,
+          error:
+            "Cette commande vient déjà d'être enregistrée. Merci de patienter quelques minutes.",
+        },
+        { status: 429 }
+      );
+    }
+
+    const order: Record<string, unknown> = {
       createdAt: new Date().toISOString(),
       product: product.name,
       productSlug: product.slug,
       name: rawName.trim(),
-      phone: rawPhone.replace(/\s+/g, ""),
+      phone: cleanPhone,
       wilaya: rawWilaya,
       commune: rawCommune,
       color: colorLabel,
@@ -141,6 +209,10 @@ export async function POST(req: Request) {
       subtotal,
       total: subtotal + deliveryPrice,
     };
+
+    if (process.env.SHEET_SECRET) {
+      order.secret = process.env.SHEET_SECRET;
+    }
 
     const scriptUrl = process.env.GOOGLE_SCRIPT_URL;
     if (scriptUrl) {

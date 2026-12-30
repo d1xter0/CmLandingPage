@@ -52,6 +52,10 @@ interface ProductOrderSectionProps {
 }
 
 const WILAYAS = algeriaWilayas as WilayaEntry[];
+const LAST_ORDER_KEY = "cm_last_order_meta";
+const COOLDOWN_MS = 30_000;
+const DUPLICATE_CLIENT_MS = 5 * 60 * 1000;
+const MIN_FILL_TIME_MS = 2000;
 
 export function ProductOrderSection({ product }: ProductOrderSectionProps) {
   const variants = product.variants;
@@ -62,13 +66,16 @@ export function ProductOrderSection({ product }: ProductOrderSectionProps) {
   const [wilayaCode, setWilayaCode] = useState("");
   const [commune, setCommune] = useState("");
   const [delivery, setDelivery] = useState<DeliveryType>("home");
+  const [website, setWebsite] = useState(""); // invisible honeypot
   const [fieldErrors, setFieldErrors] = useState<OrderFieldErrors>({});
+  const [cooldownMessage, setCooldownMessage] = useState<string | null>(null);
   const [syncError, setSyncError] = useState<string | null>(null);
   const [confirmation, setConfirmation] = useState<OrderConfirmation | null>(
     null
   );
   const formPanelRef = useRef<HTMLDivElement>(null);
   const lastPayloadRef = useRef<string | null>(null);
+  const formLoadedAtRef = useRef<number>(0);
 
   const selected = variants.find((v) => v.id === selectedId) ?? variants[0];
   const unitPrice = selected?.price ?? product.price;
@@ -83,6 +90,7 @@ export function ProductOrderSection({ product }: ProductOrderSectionProps) {
   const total = subtotal + deliveryOption.price;
 
   useEffect(() => {
+    formLoadedAtRef.current = Date.now();
     trackViewContent({
       id: product.slug,
       name: product.name,
@@ -150,6 +158,7 @@ export function ProductOrderSection({ product }: ProductOrderSectionProps) {
 
   const handleSubmit = (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault();
+    setCooldownMessage(null);
 
     const wilayaLabel = selectedWilaya
       ? `${selectedWilaya.code} - ${selectedWilaya.name}`
@@ -169,6 +178,55 @@ export function ProductOrderSection({ product }: ProductOrderSectionProps) {
 
     setFieldErrors({});
 
+    const elapsedMs = formLoadedAtRef.current
+      ? Date.now() - formLoadedAtRef.current
+      : 0;
+
+    // Silent drop for automated bots without triggering Meta Purchase
+    if (website.trim().length > 0 || elapsedMs < MIN_FILL_TIME_MS) {
+      setConfirmation({
+        productName: product.name,
+        name: name.trim(),
+        phone: phone.trim(),
+        wilaya: wilayaLabel,
+        commune: commune.trim(),
+        color: selected?.shade ?? "Standard",
+        quantity,
+        deliveryLabel: deliveryOption.label,
+        deliveryPrice: deliveryOption.price,
+        total,
+      });
+      return;
+    }
+
+    // Prevent accidental double-orders / rapid spam from the same browser
+    const orderSignature = `${phone.trim()}|${product.slug}|${selected?.shade ?? "Standard"}`;
+    try {
+      const raw = window.localStorage.getItem(LAST_ORDER_KEY);
+      if (raw) {
+        const last = JSON.parse(raw) as { sig?: string; ts?: number };
+        const age = Date.now() - (last.ts ?? 0);
+        if (last.sig === orderSignature && age < DUPLICATE_CLIENT_MS) {
+          setCooldownMessage(
+            "Cette commande vient déjà d'être envoyée. Nous allons vous appeler pour confirmer."
+          );
+          return;
+        }
+        if (age < COOLDOWN_MS) {
+          setCooldownMessage(
+            "Une commande vient d'être envoyée. Merci de patienter quelques secondes."
+          );
+          return;
+        }
+      }
+      window.localStorage.setItem(
+        LAST_ORDER_KEY,
+        JSON.stringify({ sig: orderSignature, ts: Date.now() })
+      );
+    } catch {
+      // Ignore storage errors (private mode / strict browser settings)
+    }
+
     const payloadJson = JSON.stringify({
       productSlug: product.slug,
       variantId: selected?.id,
@@ -179,11 +237,13 @@ export function ProductOrderSection({ product }: ProductOrderSectionProps) {
       color: selected?.shade ?? "Standard",
       quantity,
       deliveryMethod: delivery,
+      website,
+      elapsedMs,
     });
 
     lastPayloadRef.current = payloadJson;
 
-    // Instant optimistic confirmation — zero waiting for Google Sheets latency
+    // Only fire Meta Purchase for clean, validated, non-bot orders
     trackPurchase({
       id: product.slug,
       name: product.name,
@@ -219,14 +279,17 @@ export function ProductOrderSection({ product }: ProductOrderSectionProps) {
   const handleReset = () => {
     setConfirmation(null);
     setFieldErrors({});
+    setCooldownMessage(null);
     setSyncError(null);
     lastPayloadRef.current = null;
+    formLoadedAtRef.current = Date.now();
     setName("");
     setPhone("");
     setWilayaCode("");
     setCommune("");
     setQuantity(1);
     setDelivery("home");
+    setWebsite("");
   };
 
   const displayImage = selected?.image ?? product.heroImage;
@@ -432,8 +495,24 @@ export function ProductOrderSection({ product }: ProductOrderSectionProps) {
             <form
               onSubmit={handleSubmit}
               noValidate
-              className="rounded-md border border-border bg-background p-5 sm:p-7 shadow-sm"
+              className="rounded-md border border-border bg-background p-5 sm:p-7 shadow-sm relative"
             >
+              {/* Invisible honeypot field to catch automated bots */}
+              <div
+                aria-hidden="true"
+                className="pointer-events-none absolute -left-[9999px] h-0 w-0 overflow-hidden opacity-0"
+              >
+                <label htmlFor="company-website">Site web</label>
+                <input
+                  id="company-website"
+                  name="website"
+                  type="text"
+                  tabIndex={-1}
+                  autoComplete="off"
+                  value={website}
+                  onChange={(e) => setWebsite(e.target.value)}
+                />
+              </div>
               <div className="flex items-start justify-between gap-3 border-b border-border pb-4">
                 <div>
                   <p className="text-[10px] font-medium uppercase tracking-[0.22em] text-accent">
@@ -761,6 +840,15 @@ export function ProductOrderSection({ product }: ProductOrderSectionProps) {
                   <span className="tabular-nums">{formatPrice(total)}</span>
                 </div>
               </div>
+
+              {cooldownMessage && (
+                <p
+                  role="alert"
+                  className="mt-3 rounded-md border border-amber-300/70 bg-amber-50 px-3.5 py-2.5 text-xs font-medium text-amber-900"
+                >
+                  {cooldownMessage}
+                </p>
+              )}
 
               <button
                 type="submit"
