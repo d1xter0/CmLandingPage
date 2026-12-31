@@ -3,7 +3,7 @@ export const siteConfig = {
   tagline: "Boutique de sacs signature",
   title: "CM — Sacs à main & Collection",
   description:
-    "Découvrez notre collection de sacs à main élégants. Commande directe sans panier avec livraison rapide dans les 58 wilayas d'Algérie — à domicile 700 DA ou au bureau 500 DA.",
+    "Découvrez notre collection de sacs à main élégants. Commande directe sans panier avec livraison rapide dans les 58 wilayas d'Algérie, à domicile ou en stop desk selon le tarif de votre wilaya.",
   url: "https://cmluxesac.vercel.app/",
   currency: "DA",
   defaultPrice: 3200,

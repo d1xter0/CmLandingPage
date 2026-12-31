@@ -1,30 +1,38 @@
 import { NextResponse, after } from "next/server";
-import algeriaWilayas from "@/data/algeria-wilayas.json";
 import { getProductBySlug } from "@/data/products";
+import {
+  getWilayaLocations,
+  getWilayasWithTarifs,
+} from "@/lib/delivery/ecomClient";
+import {
+  buildArticleLabel,
+  buildRefArticle,
+  mapToGoogleSheetPayload,
+  validateCheckoutOrder,
+} from "@/lib/delivery/orderMapper";
+import {
+  ECOM_CONSTRAINTS,
+  type StopdeskFlag,
+} from "@/lib/delivery/types";
 import { siteConfig } from "@/lib/site";
-import { hasFieldErrors, validateOrderFields } from "@/lib/validation";
 
-interface WilayaEntry {
-  code: string;
-  name: string;
-  communes: string[];
-}
-
-interface OrderPayload {
+interface OrderRequestBody {
   productSlug: string;
   variantId?: string;
-  name: string;
-  phone: string;
-  wilaya: string;
-  commune: string;
-  color: string;
-  quantity: number;
-  deliveryMethod: "home" | "office";
+  id_externe?: string;
+  nom_complet: string;
+  mobile_1: string;
+  mobile_2?: string;
+  id_wilaya: number;
+  stopdesk: StopdeskFlag;
+  commune?: string;
+  code_stopdesk?: string;
+  adresse?: string;
+  quantite: number;
+  note_fournisseur?: string;
   website?: string; // honeypot
   elapsedMs?: number; // anti-bot minimum fill time
 }
-
-const WILAYAS = algeriaWilayas as WilayaEntry[];
 
 // Lightweight best-effort duplicate guard for burst double-clicks on warm instances
 const recentOrders = new Map<string, number>();
@@ -66,9 +74,9 @@ function isDuplicateBurst(key: string): boolean {
 
 async function sendToGoogleSheet(
   scriptUrl: string,
-  order: Record<string, unknown>
-) {
-  const payload = JSON.stringify(order);
+  payloadObj: Record<string, unknown>
+): Promise<void> {
+  const payload = JSON.stringify(payloadObj);
   for (let attempt = 0; attempt < 2; attempt++) {
     try {
       const res = await fetch(scriptUrl, {
@@ -77,7 +85,7 @@ async function sendToGoogleSheet(
         body: payload,
         redirect: "follow",
         cache: "no-store",
-        signal: AbortSignal.timeout(10000),
+        signal: AbortSignal.timeout(10_000),
       });
       if (res.ok) {
         const text = await res.text();
@@ -107,7 +115,7 @@ export async function POST(req: Request) {
       );
     }
 
-    const body = (await req.json()) as Partial<OrderPayload>;
+    const body = (await req.json()) as Partial<OrderRequestBody>;
 
     // Silent drop for bots (honeypot filled or submitted instantaneously)
     if (
@@ -115,45 +123,6 @@ export async function POST(req: Request) {
       (typeof body.elapsedMs === "number" && body.elapsedMs < MIN_FILL_TIME_MS)
     ) {
       return NextResponse.json({ ok: true, mode: "filtered" });
-    }
-
-    const rawName = String(body.name ?? "");
-    const rawPhone = String(body.phone ?? "");
-    const rawWilaya = String(body.wilaya ?? "").trim();
-    const rawCommune = String(body.commune ?? "").trim();
-
-    const fieldErrors = validateOrderFields({
-      name: rawName,
-      phone: rawPhone,
-      wilaya: rawWilaya,
-      commune: rawCommune,
-    });
-
-    if (hasFieldErrors(fieldErrors)) {
-      const firstError =
-        fieldErrors.name ??
-        fieldErrors.phone ??
-        fieldErrors.wilaya ??
-        fieldErrors.commune ??
-        "Veuillez vérifier vos informations.";
-      return NextResponse.json(
-        { ok: false, error: firstError, fields: fieldErrors },
-        { status: 400 }
-      );
-    }
-
-    // Verify selected wilaya & commune match official Algeria list
-    const wilayaEntry = WILAYAS.find(
-      (w) => `${w.code} - ${w.name}` === rawWilaya
-    );
-    if (!wilayaEntry || !wilayaEntry.communes.includes(rawCommune)) {
-      return NextResponse.json(
-        {
-          ok: false,
-          error: "Veuillez sélectionner une wilaya et une commune valides.",
-        },
-        { status: 400 }
-      );
     }
 
     const product = getProductBySlug(String(body.productSlug ?? "").trim());
@@ -166,23 +135,100 @@ export async function POST(req: Request) {
 
     const variant = body.variantId
       ? product.variants.find((v) => v.id === body.variantId)
-      : product.variants.find((v) => v.shade === body.color?.trim());
+      : product.variants[0];
 
     const unitPrice = variant?.price ?? product.price;
-    const colorLabel = variant?.shade ?? body.color?.trim() ?? "Standard";
-    const cleanPhone = rawPhone.replace(/\s+/g, "");
-    const quantity = Math.max(
-      1,
-      Math.min(20, Math.floor(Number(body.quantity) || 1))
-    );
-    const isOffice = body.deliveryMethod === "office";
-    const deliveryOption = isOffice
-      ? siteConfig.delivery.office
-      : siteConfig.delivery.home;
-    const deliveryPrice = deliveryOption.price;
-    const subtotal = unitPrice * quantity;
+    const rawQty = Number(body.quantite);
+    const quantite = Number.isFinite(rawQty) ? Math.floor(rawQty) : 1;
+    const prixProduit = unitPrice * Math.max(0, quantite);
 
-    const dupKey = `${cleanPhone}|${product.slug}|${colorLabel}`;
+    const rawWilayaId = Number(body.id_wilaya);
+    const idWilaya =
+      Number.isInteger(rawWilayaId) &&
+      rawWilayaId >= ECOM_CONSTRAINTS.WILAYA_MIN &&
+      rawWilayaId <= ECOM_CONSTRAINTS.WILAYA_MAX
+        ? rawWilayaId
+        : null;
+
+    if (idWilaya === null) {
+      return NextResponse.json(
+        {
+          ok: false,
+          error: "Veuillez sélectionner votre wilaya.",
+          fields: { id_wilaya: "Veuillez sélectionner votre wilaya." },
+        },
+        { status: 400 }
+      );
+    }
+
+    // Fetch 24h-cached E-com reference data to verify prices & locations server-side
+    const [wilayasResult, locationsResult] = await Promise.all([
+      getWilayasWithTarifs(),
+      getWilayaLocations(idWilaya),
+    ]);
+
+    if (!wilayasResult.ok) {
+      return NextResponse.json(
+        { ok: false, error: wilayasResult.error },
+        { status: wilayasResult.status }
+      );
+    }
+    if (!locationsResult.ok) {
+      return NextResponse.json(
+        { ok: false, error: locationsResult.error },
+        { status: locationsResult.status }
+      );
+    }
+
+    const wilaya =
+      wilayasResult.data.wilayas.find((w) => w.id === idWilaya) ?? null;
+
+    const validation = validateCheckoutOrder(
+      {
+        id_externe:
+          typeof body.id_externe === "string" ? body.id_externe : undefined,
+        nom_complet: String(body.nom_complet ?? ""),
+        mobile_1: String(body.mobile_1 ?? ""),
+        mobile_2:
+          typeof body.mobile_2 === "string" ? body.mobile_2 : undefined,
+        id_wilaya: idWilaya,
+        stopdesk: body.stopdesk === 1 ? 1 : 0,
+        commune: typeof body.commune === "string" ? body.commune : undefined,
+        code_stopdesk:
+          typeof body.code_stopdesk === "string"
+            ? body.code_stopdesk
+            : undefined,
+        adresse: typeof body.adresse === "string" ? body.adresse : undefined,
+        article: buildArticleLabel(product.name, variant?.shade),
+        ref_article: buildRefArticle(product.slug, variant?.id),
+        quantite,
+        prix_produit: prixProduit,
+        note_fournisseur:
+          typeof body.note_fournisseur === "string"
+            ? body.note_fournisseur
+            : undefined,
+      },
+      {
+        wilaya,
+        account: wilayasResult.data.account,
+        communes: locationsResult.data.communes,
+        stopdesks: locationsResult.data.stopdesks,
+      }
+    );
+
+    if (!validation.ok) {
+      return NextResponse.json(
+        {
+          ok: false,
+          error: validation.firstError,
+          fields: validation.errors,
+        },
+        { status: 400 }
+      );
+    }
+
+    const { order } = validation;
+    const dupKey = `${order.mobile_1}|${order.ref_article}`;
     if (isDuplicateBurst(dupKey)) {
       return NextResponse.json(
         {
@@ -194,37 +240,38 @@ export async function POST(req: Request) {
       );
     }
 
-    const order: Record<string, unknown> = {
-      createdAt: new Date().toISOString(),
-      product: product.name,
-      productSlug: product.slug,
-      name: rawName.trim(),
-      phone: cleanPhone,
-      wilaya: rawWilaya,
-      commune: rawCommune,
-      color: colorLabel,
-      quantity,
-      deliveryMethod: deliveryOption.label,
-      deliveryPrice,
-      subtotal,
-      total: subtotal + deliveryPrice,
-    };
+    // Exact 17-key contract for Google Sheets Apps Script doPost
+    const sheetPayload = mapToGoogleSheetPayload(order);
+    const webhookBody: Record<string, unknown> = { ...sheetPayload };
 
     if (process.env.SHEET_SECRET) {
-      order.secret = process.env.SHEET_SECRET;
+      webhookBody.secret = process.env.SHEET_SECRET;
     }
 
-    const scriptUrl = process.env.GOOGLE_SCRIPT_URL;
+    const scriptUrl =
+      process.env.GOOGLE_SCRIPT_URL?.trim() ||
+      process.env.NEXT_PUBLIC_SHEET_WEBHOOK_URL?.trim();
+
     if (scriptUrl) {
-      // Return HTTP 200 immediately so "Commande reçue" feels instant,
-      // then sync to Google Sheets right after the response finishes.
+      // Return HTTP 200 immediately so confirmation feels instant,
+      // then sync the validated 17-key payload to Google Sheets right after.
       after(async () => {
-        await sendToGoogleSheet(scriptUrl, order);
+        await sendToGoogleSheet(scriptUrl, webhookBody);
       });
-      return NextResponse.json({ ok: true, mode: "queued", order });
+      return NextResponse.json({
+        ok: true,
+        mode: "queued",
+        id_externe: order.id_externe,
+        order,
+      });
     }
 
-    return NextResponse.json({ ok: true, mode: "demo", order });
+    return NextResponse.json({
+      ok: true,
+      mode: "demo",
+      id_externe: order.id_externe,
+      order,
+    });
   } catch {
     return NextResponse.json(
       { ok: false, error: "Requête invalide." },
